@@ -513,6 +513,8 @@ fn str2u16(array: [u8; 4]) -> Option<u16> {
             + u8char2num16(array[3]).unwrap(),
     )
 }
+
+static static_smart_option_value : Mutex< CriticalSectionRawMutex,u8> = Mutex::new(0x04);
 struct UploadProc;
 
 impl picoserve::routing::RequestHandlerService<()> for UploadProc {
@@ -673,6 +675,59 @@ impl picoserve::routing::RequestHandlerService<()> for UploadProc {
     }
 }
 
+struct SmartOptionProc;
+
+impl picoserve::routing::RequestHandlerService<()> for SmartOptionProc {
+    async fn call_request_handler_service<
+        R: Read,
+        W: picoserve::response::ResponseWriter<Error = R::Error>,
+    >(
+        &self,
+        (): &(),
+        (): (),
+        mut request: picoserve::request::Request<'_, R>,
+        response_writer: W,
+    ) -> Result<picoserve::ResponseSent, W::Error> {
+        let body = match request.body_connection.body().read_all().await {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return (
+                    picoserve::response::StatusCode::BAD_REQUEST,
+                    "Failed to read body",
+                )
+                    .write_to(request.body_connection.finalize().await?, response_writer)
+                    .await;
+            }
+        };
+
+        let option_str = match core::str::from_utf8(body) {
+            Ok(s) => s.trim(),
+            Err(_) => {
+                return (
+                    picoserve::response::StatusCode::BAD_REQUEST,
+                    "Invalid UTF-8",
+                )
+                    .write_to(request.body_connection.finalize().await?, response_writer)
+                    .await;
+            }
+        };
+        let smart_option = u8::from_str_radix(option_str, 16).expect("Invalid hex string");
+
+        let mut smart_option_value = static_smart_option_value.lock().await;
+        *smart_option_value = smart_option;
+
+
+        let response = (
+            picoserve::response::StatusCode::OK, "", 
+        );
+
+        response
+            .write_to(request.body_connection.finalize().await?, response_writer)
+            .await
+    }
+}
+
+
 #[embassy_executor::task(pool_size = 2)]
 async fn web_task(stack: &'static Stack<'static>) {
     // 1. Task 내부에서 직접 router 생성 (impl 반환값이나 type alias 필요 없음)
@@ -724,6 +779,8 @@ async fn web_task(stack: &'static Stack<'static>) {
                 WEB_COMMAND_SIGNAL.signal(WebCommand::ResetRun);
                 "run"
             }),
+        ).route(
+            "/smart_option",post_service(SmartOptionProc)
         );
 
     let config = picoserve::Config::new(picoserve::Timeouts {
@@ -771,6 +828,11 @@ async fn s3_interface_task(s3: &'static mut S3interface<'static>) {
                 let hex_file = HEX_FILE.lock().await;
                 let mut address = 0u16;
                 let mut record_index = 0usize;
+                let mut smart_option = 0u8;
+                {
+                    let smart_option_value = static_smart_option_value.lock().await;
+                    smart_option = *smart_option_value;
+                }
                 critical_section::with(|_cs| {
                     loop {
                         match hex_file.records[record_index].record_type {
@@ -808,7 +870,7 @@ async fn s3_interface_task(s3: &'static mut S3interface<'static>) {
                     }
                     s3.init();
                     s3.enter_program_mode();
-                    s3.write_smart_option(0x0E3B, 0x04);
+                    s3.write_smart_option(0x0E3B, smart_option);
                     s3.delay.delay_millis(10); // 쓰기 완료 대기
                 });
                 let mut status_str = GLOBAL_STATUS.lock().await;
@@ -820,6 +882,11 @@ async fn s3_interface_task(s3: &'static mut S3interface<'static>) {
                 let mut address = 0u16;
                 let mut record_index = 0usize;
                 let mut verify_false = false;
+                let mut smart_option = 0u8;
+                {
+                    let smart_option_value = static_smart_option_value.lock().await;
+                    smart_option = *smart_option_value;
+                }
                 loop {
                     match hex_file.records[record_index].record_type {
                         RecordType::Data => {
@@ -850,13 +917,13 @@ async fn s3_interface_task(s3: &'static mut S3interface<'static>) {
                             s3.enter_program_mode();
                             let smart = s3.read_smart_option(0x0E3B);
                             let mut status_str = GLOBAL_STATUS.lock().await;
-                            if (verify_false == false) && (smart == 0x04) {
+                            if (verify_false == false) && (smart == smart_option) {
                                 *status_str = "verify:ok";
                             } else {
                                 *status_str = "verify:false";
                             }
 
-                            println!("smart option {smart}  {} ", smart == 0x04);
+                            println!("smart option {smart}  {} ", smart == smart_option);
 
                             println!("verify_false{}  ", verify_false);
                             println!("verify done");

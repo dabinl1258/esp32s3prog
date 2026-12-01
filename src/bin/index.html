@@ -11,6 +11,12 @@
 	<button type="button" onclick="run()">Run</button>
 	<button type="button" onclick="check_status()">결과 확인</button>
 	<br></br>
+	<text>smart option</text>
+	<input type="text " id="smart_option_input">
+	<button type="button" onclick="set_smart_option()">set smart option</button>
+	<text>current options is</text>
+	<text id="smart_option">0x04</text>
+	<br></br>
 	<textarea id="logScreen" readonly rows="5" cols="33"></textarea>
 	<br></br>
 	<br></br>
@@ -107,6 +113,42 @@
 				.catch(error => addLog("auto Error"));
 
 
+		}
+
+		function isHex(str) {
+			/^[0-9a-f]+$/i.test(str)
+		}
+
+		function set_smart_option() {
+			smart_option = document.getElementById("smart_option_input");
+			smart_option = smart_option.value
+
+			if (isHex(smart_option) == false) {
+				alert("not hex");
+				return;
+			}
+			smart_option = parseInt(smart_option, 16);
+			if (smart_option > 0xff) {
+				alert("not under 0xff()")
+				return;
+			}
+			smart_option = "0x" + smart_option.toString(16);
+			alert(smart_option)
+			fetch('/smart_option_set', {
+				method: 'POST',
+				headers: {
+					"Content-Type": "text/plain",
+				},
+				body: smart_option,
+			})
+				.then(response => {
+					addLog("try smart option setting");
+					smart_option_text = document.getElementById("smart_option");
+					smart_option_text.value = smart_option
+				}
+
+				)
+				.catch(error => addLog("smart option setting Error"));
 		}
 	</script>
 
